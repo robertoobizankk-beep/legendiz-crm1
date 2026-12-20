@@ -26,7 +26,8 @@ let driverPromise;
 const COLLECTIONS = [
   "leads", "team", "profiles", "activities", "lead_stage_history",
   "lead_change_history", "cfg", "auth_users", "sessions", "auth_attempts", "plans", "contests",
-  "avito_accounts", "avito_calls", "avito_call_events", "avito_view_state"
+  "avito_accounts", "avito_calls", "avito_call_events", "avito_view_state",
+  "audit_log"
 ];
 const PUBLIC_COLLECTIONS = [
   "leads", "team", "profiles", "activities", "lead_stage_history",
@@ -208,6 +209,7 @@ function profileView(profile) {
 }
 
 function canReadLead(profile, lead) {
+  if (!lead || lead.is_archived === true) return false;
   if (isLeader(profile)) return true;
   if (lead.owner_id === profile.id || lead.created_by === profile.id) return true;
   if (profile.role === "agent") {
@@ -585,7 +587,7 @@ async function getAllForUser(sql, profile) {
   const visibleProfiles = isLeader(profile)
     ? all.profiles
     : all.profiles.filter(item => authenticatedProfileIds.has(item.id));
-  const visibleLeads = all.leads.filter(lead => canReadLead(profile, lead));
+  const visibleLeads = all.leads.filter(lead => lead.is_archived !== true && canReadLead(profile, lead));
   const leadIds = new Set(visibleLeads.map(lead => lead.id));
   if (profile.role === "agent") {
     // Агенту нужен список активных менеджеров, чтобы было кому передать заявку.
@@ -622,7 +624,7 @@ async function findLead(sql, phone, excludeId, profile) {
   const target = normalize(phone);
   if (!target) return { found: false, lead: null };
   const leads = await getCollection(sql, "leads");
-  const match = leads.find(lead => lead.id !== String(excludeId || "") && normalize(lead.phone) === target);
+  const match = leads.find(lead => lead.is_archived !== true && lead.id !== String(excludeId || "") && normalize(lead.phone) === target);
   if (!match) return { found: false, lead: null };
   const profiles = await getCollection(sql, "profiles");
   const owner = profiles.find(item => item.id === match.owner_id);
@@ -968,7 +970,7 @@ async function setDocument(sql, profile, user, input) {
         }
       }
       const digits = value => String(value || "").replace(/\D/g, "");
-      if (digits(data.phone) && (await getCollection(sql, "leads")).some(l => digits(l.phone) === digits(data.phone))) {
+      if (digits(data.phone) && (await getCollection(sql, "leads")).some(l => l.is_archived !== true && digits(l.phone) === digits(data.phone))) {
         throw httpError("DUPLICATE_PHONE: клиент с таким номером уже есть в CRM.", 409);
       }
       if (profile.role === "agent" && data.owner_id !== user.id && !commercialBossTransfer) {
@@ -1012,19 +1014,51 @@ async function setDocument(sql, profile, user, input) {
   return { ok: true, id };
 }
 
-async function deleteDocument(sql, profile, input) {
+async function deleteDocument(sql, profile, user, input) {
   const col = String(input.col || "");
   const id = String(input.id || "");
   if (!PUBLIC_COLLECTIONS.includes(col) || !id) throw httpError("Некорректные col или id.", 400);
-  if (col === "leads") {
-    const lead = await getDoc(sql, col, id);
-    if (!lead) return { ok: true };
-    if (!canEditLead(profile, lead)) throw httpError("Можно удалять только свои лиды.", 403);
-  } else {
-    throw httpError("Удалять эту запись может только руководитель.", 403);
-  }
-  await deleteDoc(sql, col, id);
-  return { ok: true };
+  if (col !== "leads") throw httpError("Удалять эту запись нельзя.", 403);
+  const lead = await getDoc(sql, col, id);
+  if (!lead || lead.is_archived === true) return { ok: true, archived: true };
+  if (!canEditLead(profile, lead)) throw httpError("Можно архивировать только свои лиды.", 403);
+  const now = new Date().toISOString();
+  const archived = { ...lead, is_archived: true, archived_at: now, archived_by: user.id, updated_at: now };
+  await putDoc(sql, "leads", id, archived);
+  await addRecord(sql, "audit_log", {
+    entity_type: "lead", entity_id: id, entity_name: lead.name || "",
+    action: "archive", actor_id: user.id, actor_role: profile.role,
+    occurred_at: now, details: "Карточка перемещена в архив"
+  });
+  return { ok: true, archived: true };
+}
+
+async function archivedLeadsOp(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Архив доступен только руководителю и БОССУ.", 403);
+  const [leads, profiles] = await Promise.all([getCollection(sql, "leads"), getCollection(sql, "profiles")]);
+  const names = new Map(profiles.map(p => [p.id, p.full_name || p.email || "Сотрудник"]));
+  return { leads: leads.filter(l => l.is_archived === true)
+    .map(l => ({ ...l, archived_by_name: names.get(l.archived_by) || "Сотрудник" }))
+    .sort((a,b) => String(b.archived_at || "").localeCompare(String(a.archived_at || ""))) };
+}
+
+async function restoreLeadOp(sql, profile, user, input) {
+  if (!isLeader(profile)) throw httpError("Восстанавливать лиды может только руководитель и БОСС.", 403);
+  const id = String(input.lead_id || "");
+  if (!id) throw httpError("Не указан идентификатор лида.");
+  const lead = await getDoc(sql, "leads", id);
+  if (!lead || lead.is_archived !== true) throw httpError("Архивная карточка не найдена.", 404);
+  const now = new Date().toISOString();
+  const restored = { ...lead, is_archived: false, restored_at: now, restored_by: user.id, updated_at: now };
+  delete restored.archived_at;
+  delete restored.archived_by;
+  await putDoc(sql, "leads", id, restored);
+  await addRecord(sql, "audit_log", {
+    entity_type: "lead", entity_id: id, entity_name: lead.name || "",
+    action: "restore", actor_id: user.id, actor_role: profile.role,
+    occurred_at: now, details: "Карточка восстановлена из архива"
+  });
+  return { ok: true, id };
 }
 
 export async function handler(event) {
@@ -1075,6 +1109,8 @@ export async function handler(event) {
     if (input.op === "me") return response(200, { user: { id: user.id, email: profile.email }, profile: profileView(profile) }, event);
 
     if (input.op === "all") return response(200, await getAllForUser(sql, profile), event);
+    if (input.op === "archived_leads") return response(200, await archivedLeadsOp(sql, profile), event);
+    if (input.op === "restore_lead") return response(200, await restoreLeadOp(sql, profile, user, input), event);
 
     if (input.op === "find_lead_by_phone") {
       return response(200, await findLead(sql, input.phone, input.exclude_id, profile), event);
@@ -1093,7 +1129,7 @@ export async function handler(event) {
     if (input.op === "avito_account_disconnect") return response(200, await avitoAccountDisconnect(sql, profile, input), event);
     if (input.op === "lead_action") return response(200, await leadAction(sql, profile, input), event);
     if (input.op === "set") return response(200, await setDocument(sql, profile, user, input), event);
-    if (input.op === "del") return response(200, await deleteDocument(sql, profile, input), event);
+    if (input.op === "del") return response(200, await deleteDocument(sql, profile, user, input), event);
 
     return response(400, { error: "Неизвестная операция." }, event);
   } catch (error) {
