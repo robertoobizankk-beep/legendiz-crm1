@@ -1249,6 +1249,14 @@ export async function handler(event) {
 
     const { sql } = await getDb();
 
+    if (input.op === "automation_scheduled") {
+      const expected = String(process.env.AUTOMATION_TRIGGER_SECRET || "");
+      const supplied = getHeader(event, "x-automation-secret");
+      if (!expected) throw httpError("Планировщик автоматизации не настроен.", 503);
+      if (!safeStringEqual(supplied, expected)) throw httpError("Недействительный ключ планировщика.", 403);
+      return response(200, await automationScanOp(sql, null, true), event);
+    }
+
     if (input.op === "db_health") {
       await sql`SELECT id FROM docs LIMIT 1`;
       return response(200, { ok: true, database: "connected", docs_table: "available" }, event);
