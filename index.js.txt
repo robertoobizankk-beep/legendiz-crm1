@@ -25,7 +25,8 @@ let driverPromise;
 // Private collections are never returned by the public `all` operation.
 const COLLECTIONS = [
   "leads", "team", "profiles", "activities", "lead_stage_history",
-  "lead_change_history", "cfg", "auth_users", "sessions", "auth_attempts", "plans", "contests"
+  "lead_change_history", "cfg", "auth_users", "sessions", "auth_attempts", "plans", "contests",
+  "avito_accounts", "avito_calls", "avito_call_events", "avito_view_state"
 ];
 const PUBLIC_COLLECTIONS = [
   "leads", "team", "profiles", "activities", "lead_stage_history",
@@ -876,6 +877,37 @@ async function journalOp(sql, profile) {
   return { rows: rows.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 3000) };
 }
 
+
+function avitoAccountView(account, profiles) {
+ const owner=profiles.find(p=>p.id===account.owner_id);
+ return {id:account.id,owner_id:account.owner_id,owner_name:owner?.full_name||owner?.email||"Сотрудник",label:account.label||"Аккаунт Авито",username:account.username||"",status:account.status||"not_connected",is_active:account.is_active!==false,created_at:account.created_at||null,updated_at:account.updated_at||null,last_sync_at:account.last_sync_at||null,last_error:account.last_error||""};
+}
+async function avitoAll(sql,profile) {
+ if(profile.role==="agent")throw httpError("Раздел Авито-Трек доступен сотрудникам отдела продаж и руководству.",403);
+ const [accounts,calls,profiles]=await Promise.all([getCollection(sql,"avito_accounts"),getCollection(sql,"avito_calls"),getCollection(sql,"profiles")]);
+ const ownAccounts=isLeader(profile)?accounts:accounts.filter(a=>a.owner_id===profile.id);
+ const ownCalls=isLeader(profile)?calls:calls.filter(c=>c.owner_id===profile.id);
+ const names=new Map(profiles.map(p=>[p.id,p.full_name||p.email||"Сотрудник"]));
+ return {accounts:ownAccounts.map(a=>avitoAccountView(a,profiles)),calls:ownCalls.map(c=>({...c,owner_name:names.get(c.owner_id)||"Сотрудник"})).sort((a,b)=>String(b.occurred_at||"").localeCompare(String(a.occurred_at||""))),employees:isLeader(profile)?profiles.filter(p=>p.is_active!==false&&isManagerRole(p)).map(p=>({id:p.id,name:p.full_name||p.email})):[],can_view_all:isLeader(profile),integration_ready:false,integration_message:"Для реального подключения требуется зарегистрированное приложение Авито и подтверждённые права API."};
+}
+async function avitoAccountSave(sql,profile,input) {
+ if(profile.role==="agent"||isLeader(profile))throw httpError("Аккаунты Авито добавляют сами менеджеры из своих профилей CRM.",403);
+ const label=String(input.label||"").trim().slice(0,100),username=String(input.username||"").trim().slice(0,160);
+ if(!label)throw httpError("Укажите название аккаунта Авито.",400);
+ const id=String(input.id||randomUUID()),existing=await getDoc(sql,"avito_accounts",id);
+ if(existing&&existing.owner_id!==profile.id)throw httpError("Нет доступа к этому аккаунту.",403);
+ const now=new Date().toISOString(),record={id,owner_id:profile.id,label,username,status:existing?.status||"not_connected",is_active:existing?.is_active!==false,created_at:existing?.created_at||now,updated_at:now,last_sync_at:existing?.last_sync_at||null,last_error:existing?.last_error||""};
+ await putDoc(sql,"avito_accounts",id,record);
+ return {ok:true,account:avitoAccountView(record,await getCollection(sql,"profiles"))};
+}
+async function avitoAccountDisconnect(sql,profile,input) {
+ if(!isLeader(profile))throw httpError("Отключать аккаунты сотрудников может только руководитель или БОСС.",403);
+ const id=String(input.id||""),account=await getDoc(sql,"avito_accounts",id);
+ if(!account)throw httpError("Аккаунт не найден.",404);
+ await putDoc(sql,"avito_accounts",id,{...account,is_active:false,status:"disconnected",updated_at:new Date().toISOString()});
+ return {ok:true};
+}
+
 async function setDocument(sql, profile, user, input) {
   const col = String(input.col || "");
   const id = String(input.id || "");
@@ -1057,6 +1089,9 @@ export async function handler(event) {
     if (input.op === "contests") return response(200, await contestsOp(sql, profile, input), event);
     if (input.op === "analytics") return response(200, await analyticsOp(sql, profile, input), event);
     if (input.op === "journal") return response(200, await journalOp(sql, profile), event);
+    if (input.op === "avito_all") return response(200, await avitoAll(sql, profile), event);
+    if (input.op === "avito_account_save") return response(200, await avitoAccountSave(sql, profile, input), event);
+    if (input.op === "avito_account_disconnect") return response(200, await avitoAccountDisconnect(sql, profile, input), event);
     if (input.op === "lead_action") return response(200, await leadAction(sql, profile, input), event);
     if (input.op === "set") return response(200, await setDocument(sql, profile, user, input), event);
     if (input.op === "del") return response(200, await deleteDocument(sql, profile, input), event);
