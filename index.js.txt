@@ -1155,6 +1155,53 @@ async function aiAssistOp(sql, profile, input) {
   }
 }
 
+async function aiAnalyticsOp(sql, profile, input) {
+  if (!isLeader(profile)) throw httpError("ИИ-аналитика доступна только руководителю и БОССУ.", 403);
+  const apiKey = String(process.env.AI_API_KEY || "").trim();
+  if (!apiKey) throw httpError("ИИ пока не подключён: задайте AI_API_KEY в настройках Cloud Function.", 503);
+  const from = String(input.from || ""), to = String(input.to || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw httpError("Укажите корректный период аналитики.", 400);
+  const raw = await analyticsOp(sql, profile, { from, to });
+  const cleanDept = dept => ({
+    total: dept.total, previous: dept.previous,
+    plans: dept.plans,
+    team: dept.people.map(p => ({ plan: p.plan, contracts: p.contracts, bookings: p.bookings, leads: p.leads, calls: p.calls, meetings: p.meetings, consultations: p.consultations, terminated: p.terminated, processed: p.processed }))
+  });
+  const context = { period: { from, to }, managers: cleanDept(raw.managers), agents: cleanDept(raw.agents), total: raw.all.total, trend: raw.trend };
+  const endpoint = String(process.env.AI_API_URL || "https://api.openai.com/v1/chat/completions").trim();
+  let parsedUrl;
+  try { parsedUrl = new URL(endpoint); } catch { throw httpError("Некорректный AI_API_URL.", 503); }
+  if (parsedUrl.protocol !== "https:") throw httpError("AI_API_URL должен использовать HTTPS.", 503);
+  const model = String(process.env.AI_MODEL || "gpt-4.1-mini").trim().slice(0, 100);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    const result = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey },
+      body: JSON.stringify({
+        model, temperature: 0.25,
+        messages: [
+          { role: "system", content: "Ты аналитик отдела продаж строительной компании LEGENDIZ. Анализируй только предоставленные агрегированные данные. Не придумывай причины, цифры и прогнозы. Отделяй факты от гипотез. Дай краткое резюме, сильные стороны, риски, сравнение отделов и 3 приоритетных действия руководителя. Отвечай по-русски." },
+          { role: "user", content: "Период и показатели CRM:\n" + JSON.stringify(context) }
+        ]
+      }),
+      signal: controller.signal
+    });
+    if (!result.ok) throw httpError("ИИ-провайдер вернул ошибку (" + result.status + "). Проверьте настройки API и баланс.", 502);
+    const data = await result.json();
+    const answer = data?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) throw httpError("ИИ-провайдер вернул пустой ответ.", 502);
+    return { ok: true, answer: answer.trim().slice(0, 16000), model, period: { from, to } };
+  } catch (error) {
+    if (error?.statusCode) throw error;
+    if (error?.name === "AbortError") throw httpError("ИИ не ответил за 25 секунд. Попробуйте ещё раз.", 504);
+    throw httpError("Не удалось связаться с ИИ-провайдером. Проверьте настройки Cloud Function.", 502);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function archivedLeadsOp(sql, profile) {
   if (!isLeader(profile)) throw httpError("Архив доступен только руководителю и БОССУ.", 403);
   const [leads, profiles] = await Promise.all([getCollection(sql, "leads"), getCollection(sql, "profiles")]);
@@ -1237,6 +1284,7 @@ export async function handler(event) {
     if (input.op === "archived_leads") return response(200, await archivedLeadsOp(sql, profile), event);
     if (input.op === "automation_scan") return response(200, await automationScanOp(sql, profile), event);
     if (input.op === "ai_assist") return response(200, await aiAssistOp(sql, profile, input), event);
+    if (input.op === "ai_analytics") return response(200, await aiAnalyticsOp(sql, profile, input), event);
     if (input.op === "restore_lead") return response(200, await restoreLeadOp(sql, profile, user, input), event);
 
     if (input.op === "find_lead_by_phone") {
