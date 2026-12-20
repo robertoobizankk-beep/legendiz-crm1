@@ -1346,4 +1346,37 @@ main.shell>.nav button kbd,.nav-footer kbd{font-family:inherit;border:1px solid 
 })();
 </script>
 
+
+<script id="legendiz-analytics-open-state-fix">
+(function(){
+ const state=window.__legendizAnalyticsOpen||(window.__legendizAnalyticsOpen={});
+ const keyFor=(d)=>{
+   if(d.classList.contains('analytics-dept-toggle'))return 'departments';
+   if(d.classList.contains('analytics-ai-toggle'))return 'ai';
+   if(d.classList.contains('reports-stage-toggle'))return 'stages';
+   if(d.classList.contains('reports-section'))return 'report-'+[...d.parentElement.children].filter(x=>x.classList.contains('reports-section')).indexOf(d);
+   return null;
+ };
+ function sync(root){
+   if(!root)return;
+   const all=root.matches?.('details')?[root,...root.querySelectorAll('details')]:[...root.querySelectorAll('details')];
+   all.forEach(d=>{
+     const key=keyFor(d);if(!key)return;
+     d.dataset.analyticsStateKey=key;
+     if(Object.prototype.hasOwnProperty.call(state,key))d.open=!!state[key];
+   });
+ }
+ document.addEventListener('toggle',e=>{
+   const d=e.target;
+   if(d instanceof HTMLDetailsElement&&d.dataset.analyticsStateKey)state[d.dataset.analyticsStateKey]=d.open;
+ },true);
+ const observer=new MutationObserver(records=>{
+   for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1)sync(node);
+ });
+ ['deptBox','aiAnalyticsBox','reportContent'].forEach(id=>{
+   const el=document.getElementById(id);if(el){sync(el);observer.observe(el,{childList:true,subtree:true})}
+ });
+})();
+</script>
+
 </body></html>
