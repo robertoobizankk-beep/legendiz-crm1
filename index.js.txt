@@ -1116,7 +1116,8 @@ async function automationScanOp(sql, profile, systemRun = false) {
 
 async function aiAssistOp(sql, profile, input) {
   const apiKey = String(process.env.AI_API_KEY || "").trim();
-  if (!apiKey) throw httpError("ИИ пока не подключён: в настройках Cloud Function нужно задать AI_API_KEY, AI_MODEL и при необходимости AI_API_URL.", 503);
+  const folderId = String(process.env.AI_FOLDER_ID || "").trim();
+  if (!apiKey || !folderId) throw httpError("ИИ пока не подключён: задайте AI_API_KEY и AI_FOLDER_ID в настройках Cloud Function.", 503);
   const leadId = String(input.lead_id || "");
   const lead = leadId ? await getDoc(sql, "leads", leadId) : null;
   if (!lead || lead.is_archived === true || !canReadLead(profile, lead)) throw httpError("Нет доступа к карточке клиента.", 403);
@@ -1142,17 +1143,18 @@ async function aiAssistOp(sql, profile, input) {
     notes: String(lead.notes || "").slice(0, 1500),
     rejection_reason: String(lead.rejection_reason || "").slice(0, 500)
   };
-  const endpoint = String(process.env.AI_API_URL || "https://api.openai.com/v1/chat/completions").trim();
+  const endpoint = String(process.env.AI_API_URL || "https://ai.api.cloud.yandex.net/v1/chat/completions").trim();
   let parsedUrl;
   try { parsedUrl = new URL(endpoint); } catch { throw httpError("Некорректный AI_API_URL.", 503); }
   if (parsedUrl.protocol !== "https:") throw httpError("AI_API_URL должен использовать HTTPS.", 503);
-  const model = String(process.env.AI_MODEL || "gpt-4.1-mini").trim().slice(0, 100);
+  const modelName = String(process.env.AI_MODEL || "yandexgpt-5.1").trim().slice(0, 100);
+  const model = modelName.startsWith("gpt://") ? modelName : `gpt://${folderId}/${modelName}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     const result = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey },
+      headers: { "Content-Type": "application/json", "Authorization": "Api-Key " + apiKey, "OpenAI-Project": folderId },
       body: JSON.stringify({
         model,
         temperature: 0.35,
@@ -1180,7 +1182,8 @@ async function aiAssistOp(sql, profile, input) {
 async function aiAnalyticsOp(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("ИИ-аналитика доступна только руководителю и БОССУ.", 403);
   const apiKey = String(process.env.AI_API_KEY || "").trim();
-  if (!apiKey) throw httpError("ИИ пока не подключён: задайте AI_API_KEY в настройках Cloud Function.", 503);
+  const folderId = String(process.env.AI_FOLDER_ID || "").trim();
+  if (!apiKey || !folderId) throw httpError("ИИ пока не подключён: задайте AI_API_KEY и AI_FOLDER_ID в настройках Cloud Function.", 503);
   const from = String(input.from || ""), to = String(input.to || "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw httpError("Укажите корректный период аналитики.", 400);
   const raw = await analyticsOp(sql, profile, { from, to });
@@ -1190,17 +1193,18 @@ async function aiAnalyticsOp(sql, profile, input) {
     team: dept.people.map(p => ({ plan: p.plan, contracts: p.contracts, bookings: p.bookings, leads: p.leads, calls: p.calls, meetings: p.meetings, consultations: p.consultations, terminated: p.terminated, processed: p.processed }))
   });
   const context = { period: { from, to }, managers: cleanDept(raw.managers), agents: cleanDept(raw.agents), total: raw.all.total, trend: raw.trend };
-  const endpoint = String(process.env.AI_API_URL || "https://api.openai.com/v1/chat/completions").trim();
+  const endpoint = String(process.env.AI_API_URL || "https://ai.api.cloud.yandex.net/v1/chat/completions").trim();
   let parsedUrl;
   try { parsedUrl = new URL(endpoint); } catch { throw httpError("Некорректный AI_API_URL.", 503); }
   if (parsedUrl.protocol !== "https:") throw httpError("AI_API_URL должен использовать HTTPS.", 503);
-  const model = String(process.env.AI_MODEL || "gpt-4.1-mini").trim().slice(0, 100);
+  const modelName = String(process.env.AI_MODEL || "yandexgpt-5.1").trim().slice(0, 100);
+  const model = modelName.startsWith("gpt://") ? modelName : `gpt://${folderId}/${modelName}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     const result = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey },
+      headers: { "Content-Type": "application/json", "Authorization": "Api-Key " + apiKey, "OpenAI-Project": folderId },
       body: JSON.stringify({
         model, temperature: 0.25,
         messages: [
