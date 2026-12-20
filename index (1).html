@@ -1042,4 +1042,104 @@ main.shell>section{grid-column:2;min-width:0}
 .avito-account-actions{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}.avito-subhead{font-size:14px;margin:20px 0 8px}
 @media(max-width:700px){.avito-filters{display:grid;grid-template-columns:1fr}.avito-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
+
+<style id="legendiz-reports-compact-v1">
+#tab-reports>.panel{padding:14px}
+#tab-reports>.panel>.toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:3px 2px 12px;border-bottom:1px solid var(--line)}
+#tab-reports>.panel>.toolbar h2{margin:0 8px 0 0;font-size:17px}
+#tab-reports #period{min-width:145px;max-width:170px}
+#tab-reports #fromDate,#tab-reports #toDate{max-width:145px}
+#tab-reports #exportReportBtn{margin-left:auto}
+#reportsDateTools{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#reportsDateTools summary{cursor:pointer;list-style:none;padding:8px 10px;border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:11px}
+#reportsDateTools summary::-webkit-details-marker{display:none}
+#reportsDateTools[open]{display:flex;align-items:center}
+#reportsDateTools[open] summary{display:none}
+#reportsDateTools .reports-date-fields{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#reportsDateTools input{max-width:145px}
+#reportContent{padding-top:12px}
+#reportContent .reports-section{margin:0 0 10px;border:1px solid var(--line);border-radius:11px;background:rgba(18,27,36,.28);overflow:hidden}
+#reportContent .reports-section>summary{display:flex;align-items:center;gap:10px;padding:13px 15px;cursor:pointer;list-style:none;font-size:13px;font-weight:750;color:var(--ink)}
+#reportContent .reports-section>summary::-webkit-details-marker{display:none}
+#reportContent .reports-section>summary:before{content:"＋";display:grid;place-items:center;flex:none;width:21px;height:21px;border-radius:6px;background:#26333e;color:#d4b77f;font-size:14px}
+#reportContent .reports-section[open]>summary:before{content:"−"}
+#reportContent .reports-section>summary .reports-section-hint{margin-left:auto;color:var(--muted);font-size:10px;font-weight:500}
+#reportContent .reports-section-body{padding:0 14px 14px}
+#reportContent .reports-section-body>h2:first-child{margin-top:5px}
+#reportContent .reports-section-body h2{font-size:15px;margin:17px 0 10px}
+#reportContent .reports-section-body h3{font-size:12px}
+#reportContent .reports-section-body .reportgrid{gap:8px}
+#reportContent .reports-section-body .reportitem{padding:10px 12px;min-width:0}
+#reportContent .reports-section-body .tablewrap{margin-top:9px}
+#reportContent .reports-section-body .pie-row{gap:10px}
+#reportContent .reports-section-body .pie-card{min-width:0;padding:12px}
+#reportContent .reports-section-body .manager-performance{margin-top:14px}
+#reportContent .reports-period-note{margin:12px 2px 2px;font-size:10px}
+@media(max-width:650px){
+ #tab-reports>.panel{padding:10px}
+ #tab-reports>.panel>.toolbar h2{width:100%;font-size:16px}
+ #tab-reports #period{flex:1;max-width:none}
+ #tab-reports #exportReportBtn{margin-left:0;width:100%}
+ #reportsDateTools[open]{width:100%}
+ #reportsDateTools .reports-date-fields{width:100%}
+ #reportsDateTools input{flex:1;min-width:0;max-width:none}
+ #reportContent .reports-section>summary{padding:11px 12px}
+ #reportContent .reports-section-body{padding:0 9px 10px}
+}
+</style>
+
+<script id="legendiz-reports-compact-v1-js">
+(function(){
+ const root=()=>document.getElementById('reportContent');
+ const groupFor=(node,current)=>{
+   if(node.nodeType!==1)return current;
+   const tag=node.tagName,txt=(node.textContent||'').trim().toLowerCase();
+   if(tag==='H2'||tag==='H3'){
+     if(txt.includes('оживление отказников'))return 'revival';
+     if(txt.includes('отмены броней')||txt.startsWith('отказы')||txt.startsWith('расторжения'))return 'issues';
+     if(txt.includes('распределение лидов по менеджерам')||txt.includes('сравнение менеджеров')||txt.includes('мои действия')||txt.includes('активность команды'))return 'team';
+   }
+   return current;
+ };
+ function compactReports(){
+   const r=root();if(!r||r.dataset.compactReady==='1'||!r.children.length)return;
+   const names={overview:['Обзор','Ключевые показатели и распределение лидов'],team:['Команда','Сравнение сотрудников и действий'],issues:['Отказы и отмены','Причины отказов, расторжений и отмен броней'],revival:['Оживление отказников','Возвращённые клиенты и результат повторной работы']};
+   const groups={overview:[],team:[],issues:[],revival:[]};let current='overview';
+   [...r.childNodes].forEach(node=>{current=groupFor(node,current);groups[current].push(node)});
+   r.replaceChildren();
+   Object.keys(groups).forEach((key,i)=>{
+     if(!groups[key].length)return;
+     const details=document.createElement('details');details.className='reports-section';details.open=i===0;
+     const summary=document.createElement('summary');summary.textContent=names[key][0];
+     const hint=document.createElement('span');hint.className='reports-section-hint';hint.textContent=names[key][1];summary.appendChild(hint);
+     const body=document.createElement('div');body.className='reports-section-body';
+     groups[key].forEach(n=>body.appendChild(n));details.append(summary,body);r.appendChild(details);
+   });
+   r.dataset.compactReady='1';
+ }
+ const original=window.renderReports;
+ if(typeof original==='function'&&!original.__compactWrapped){
+   const wrapped=function(){const result=original.apply(this,arguments);compactReports();return result};
+   wrapped.__compactWrapped=true;window.renderReports=wrapped;
+ }
+ function compactToolbar(){
+   const panel=document.querySelector('#tab-reports>.panel'),toolbar=panel?.querySelector(':scope>.toolbar');
+   if(!toolbar||toolbar.dataset.compactReady==='1')return;
+   const from=document.getElementById('fromDate'),to=document.getElementById('toDate');
+   if(!from||!to)return;
+   const details=document.createElement('details');details.id='reportsDateTools';
+   const summary=document.createElement('summary');summary.textContent='Произвольный период ▾';
+   const fields=document.createElement('div');fields.className='reports-date-fields';
+   const fromLabel=document.createElement('span');fromLabel.className='muted';fromLabel.textContent='С';
+   const toLabel=document.createElement('span');toLabel.className='muted';toLabel.textContent='По';
+   fields.append(fromLabel,from,toLabel,to);details.append(summary,fields);
+   toolbar.insertBefore(details,document.getElementById('exportReportBtn'));
+   toolbar.dataset.compactReady='1';
+ }
+ function init(){compactToolbar();compactReports()}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+ const observer=new MutationObserver(()=>{compactToolbar();const r=root();if(r&&r.dataset.compactReady!=='1')compactReports()});
+ observer.observe(document.getElementById('tab-reports')||document.body,{childList:true,subtree:true});
+})();
+</script>
 </body></html>
