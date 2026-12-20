@@ -362,7 +362,7 @@ const AGENT_DIRECTIONS=['Строительство','Готовый дом','Н
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let authStateListener=null;
-let ydbSnapshot=null,ydbSnapshotAt=0,ydbSnapshotPromise=null,ydbSyncTimer=null,ydbRefreshing=false;
+let ydbSnapshot=null,ydbSnapshotAt=0,ydbSnapshotPromise=null,ydbSyncTimer=null,ydbRefreshing=false,ydbVisibilityHandler=null;
 async function apiCall(payload,token=null){
   const headers={'Content-Type':'application/json'};
   if(token)headers['X-CRM-Authorization']='Bearer '+token;
@@ -503,7 +503,21 @@ async function signOut(){await crmDb.auth.signOut();showLogin()}
 function showLogin(){$('app').classList.add('hidden');$('login').classList.remove('hidden')}
 async function boot(){if(!session?.access_token)return;try{const current=await ydbCall({op:'me'});profile=current.profile;session.user=current.user;session.expires_at=session.expires_at||null;$('login').classList.add('hidden');$('app').classList.remove('hidden');$('userName').textContent=(profile.full_name||profile.email)+' · '+roleLabel(profile.role);await refreshAll();let last='pipeline';try{const saved=localStorage.getItem('legendiz_last_tab');if(saved&&document.querySelector('[data-tab="'+saved+'"]:not(.hidden)'))last=saved}catch(e){}showTab(last);subscribe()}catch(error){$('app').classList.add('hidden');$('login').classList.remove('hidden');throw error}}
 async function refreshAll(){if(ydbRefreshing)return;ydbRefreshing=true;loadPlans();try{await ydbAll(true);const [ld,act,pr,hist,changes]=await Promise.all([fetchAllForReport('leads','created_at'),fetchAllForReport('activities','occurred_at'),crmDb.from('profiles').select('*').order('full_name'),fetchAllForReport('lead_stage_history','created_at'),fetchAllForReport('lead_change_history','changed_at')]);if(pr.error)throw new Error(pr.error.message);leads=ld;activities=act;profiles=pr.data;stageHistory=hist;changeHistory=changes;renderAll()}catch(e){console.error(e);if(!ydbSyncTimer)alert('Не удалось загрузить CRM: '+(e.message||e))}finally{ydbRefreshing=false}}
-function subscribe(){if(ydbSyncTimer)clearInterval(ydbSyncTimer);ydbSyncTimer=setInterval(()=>refreshAll(),5000)}
+function subscribe(){
+  if(ydbSyncTimer)clearInterval(ydbSyncTimer);
+  if(ydbVisibilityHandler)document.removeEventListener('visibilitychange',ydbVisibilityHandler);
+  const syncVisible=()=>{
+    if(ydbSyncTimer)clearInterval(ydbSyncTimer);
+    ydbSyncTimer=null;
+    if(document.visibilityState==='visible'){
+      refreshAll();
+      ydbSyncTimer=setInterval(()=>refreshAll(),15000);
+    }
+  };
+  ydbVisibilityHandler=syncVisible;
+  document.addEventListener('visibilitychange',ydbVisibilityHandler);
+  if(document.visibilityState==='visible')ydbSyncTimer=setInterval(()=>refreshAll(),15000);
+}
 function renderAll(){$('avitoTab')?.classList.remove('hidden');$('tab-avito')?.classList.toggle('hidden',tab!=='avito');$('avitoAddAccountBtn')?.classList.toggle('hidden',isAdmin());$('createPlanQuick')?.classList.toggle('hidden',profile?.role==='admin');$('ratingTab').classList.toggle('hidden',!isAdmin());$('historyTab').classList.toggle('hidden',!isAdmin());document.querySelector('[data-tab="activity"]').classList.toggle('hidden',profile?.role!=='boss');$('tab-activity').classList.toggle('hidden',profile?.role!=='boss'||tab!=='activity');if(profile?.role!=='boss'&&tab==='activity')tab='pipeline';if(!isAdmin()){stats=null;$('deptBox').innerHTML='';$('tab-rating').innerHTML='';$('tab-history').innerHTML='';journal=[]}renderTasks();renderLeads();renderAgentRequests();renderActivity();renderReports();renderTeam();const ownerOptions=profiles.filter(p=>isAdmin()||p.id===profile.id||isManager(p)).map(p=>`<option value="${p.id}">${esc(p.full_name||p.email)}</option>`).join('');['pipelineOwner','rejectedOwner'].forEach(id=>{const el=$(id);if(el){const v=el.value;el.innerHTML='<option value="">Все ответственные</option>'+ownerOptions;el.value=v}});renderPipeline();renderRejected();$('ownerFilter').innerHTML='<option value="">Все сотрудники</option>'+profiles.filter(p=>isAdmin()||!isAgent()||p.id===profile.id||isManager(p)).map(p=>`<option value="${p.id}">${esc(p.full_name||p.email)}</option>`).join('');$('stageFilter').innerHTML='<option value="">Все этапы</option>'+[...STAGES,...TERMINAL_STAGES].map(x=>`<option>${x}</option>`).join('');$('directionFilter').innerHTML='<option value="">Все направления</option>'+DIRECTIONS.map(x=>`<option>${x}</option>`).join('');document.querySelector('[data-tab="team"]').classList.toggle('hidden',!isAdmin());$('tab-team').classList.toggle('hidden',tab!=='team'||!isAdmin());updateWorkflowTabs();renderAgentLeads();const actBtn=document.querySelector('#tab-activity .toolbar button');if(actBtn)actBtn.classList.toggle('hidden',profile?.role!=='boss');}
 function showTab(t){tab=t;document.querySelectorAll('.nav button[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));['leads','pipeline','rejected','agentRequests','agentLeads','tasks','activity','reports','team','contests','rating','history','avito'].forEach(x=>{const el=$('tab-'+x);if(el)el.classList.toggle('hidden',x==='leads'||x!==t)});if(t==='activity'&&profile?.role!=='boss'){showTab('pipeline');return}if(t==='reports'){renderReports();if(isAdmin())loadStats()}if(t==='rating')loadStats();if(t==='history')loadJournal();if(t==='agentRequests')renderAgentRequests();if(t==='pipeline')renderPipeline();if(t==='rejected')renderRejected();if(t==='contests')loadContests();if(t==='avito')loadAvito()}
 function agentRequestForLead(l){if(!isAgent())return null;const latest=(l.agent_requests||[]).filter(r=>r.agent_id===profile.id).sort((a,b)=>new Date(b.updated_at||b.created_at)-new Date(a.updated_at||a.created_at))[0];return latest&&latest.status!=='returned'?latest:null}
