@@ -1218,7 +1218,7 @@ async function restoreLeadOp(sql, profile, user, input) {
   if (!id) throw httpError("Не указан идентификатор лида.");
   const lead = await getDoc(sql, "leads", id);
   if (!lead || lead.is_archived !== true) throw httpError("Архивная карточка не найдена.", 404);
-  const phoneDigits = value => String(value || "").replace(/\\D/g, "");
+  const phoneDigits = value => String(value || "").replace(/\D/g, "");
   const duplicate = phoneDigits(lead.phone) && (await getCollection(sql, "leads")).some(item => item.id !== id && item.is_archived !== true && phoneDigits(item.phone) === phoneDigits(lead.phone));
   if (duplicate) throw httpError("Нельзя восстановить карточку: активный клиент с таким номером уже существует.", 409);
   const now = new Date().toISOString();
