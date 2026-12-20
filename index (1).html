@@ -1334,6 +1334,11 @@ main.shell>.nav button kbd,.nav-footer kbd{font-family:inherit;border:1px solid 
    toggle.append(summary,stageGrid);heading.remove();mainGrid.classList.add('reports-overview-main');mainGrid.after(toggle);
    root.dataset.stageCompact='1';
  }
+ const baseRender=window.renderReports;
+ if(typeof baseRender==='function'&&!baseRender.__analyticsLightWrapped){
+   const wrapped=function(){const root=$('reportContent');if(root)delete root.dataset.stageCompact;return baseRender.apply(this,arguments)};
+   wrapped.__analyticsLightWrapped=true;window.renderReports=wrapped;
+ }
  function init(){compactDepartment();compactAi();compactStageBreakdown()}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
  const observer=new MutationObserver(()=>init());
