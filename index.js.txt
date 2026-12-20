@@ -883,15 +883,14 @@ function avitoAccountView(account, profiles) {
  return {id:account.id,owner_id:account.owner_id,owner_name:owner?.full_name||owner?.email||"Сотрудник",label:account.label||"Аккаунт Авито",username:account.username||"",status:account.status||"not_connected",is_active:account.is_active!==false,created_at:account.created_at||null,updated_at:account.updated_at||null,last_sync_at:account.last_sync_at||null,last_error:account.last_error||""};
 }
 async function avitoAll(sql,profile) {
- if(profile.role==="agent")throw httpError("Раздел Авито-Трек доступен сотрудникам отдела продаж и руководству.",403);
  const [accounts,calls,profiles]=await Promise.all([getCollection(sql,"avito_accounts"),getCollection(sql,"avito_calls"),getCollection(sql,"profiles")]);
  const ownAccounts=isLeader(profile)?accounts:accounts.filter(a=>a.owner_id===profile.id);
  const ownCalls=isLeader(profile)?calls:calls.filter(c=>c.owner_id===profile.id);
  const names=new Map(profiles.map(p=>[p.id,p.full_name||p.email||"Сотрудник"]));
- return {accounts:ownAccounts.map(a=>avitoAccountView(a,profiles)),calls:ownCalls.map(c=>({...c,owner_name:names.get(c.owner_id)||"Сотрудник"})).sort((a,b)=>String(b.occurred_at||"").localeCompare(String(a.occurred_at||""))),employees:isLeader(profile)?profiles.filter(p=>p.is_active!==false&&isManagerRole(p)).map(p=>({id:p.id,name:p.full_name||p.email})):[],can_view_all:isLeader(profile),integration_ready:false,integration_message:"Для реального подключения требуется зарегистрированное приложение Авито и подтверждённые права API."};
+ return {accounts:ownAccounts.map(a=>avitoAccountView(a,profiles)),calls:ownCalls.map(c=>({...c,owner_name:names.get(c.owner_id)||"Сотрудник"})).sort((a,b)=>String(b.occurred_at||"").localeCompare(String(a.occurred_at||""))),employees:isLeader(profile)?profiles.filter(p=>p.is_active!==false&&!["admin","boss"].includes(p.role)).map(p=>({id:p.id,name:p.full_name||p.email})):[],can_view_all:isLeader(profile),integration_ready:false,integration_message:"Для реального подключения требуется зарегистрированное приложение Авито и подтверждённые права API."};
 }
 async function avitoAccountSave(sql,profile,input) {
- if(profile.role==="agent"||isLeader(profile))throw httpError("Аккаунты Авито добавляют сами менеджеры из своих профилей CRM.",403);
+ if(isLeader(profile))throw httpError("Личные подключения создают сотрудники из своих профилей CRM.",403);
  const label=String(input.label||"").trim().slice(0,100),username=String(input.username||"").trim().slice(0,160);
  if(!label)throw httpError("Укажите название аккаунта Авито.",400);
  const id=String(input.id||randomUUID()),existing=await getDoc(sql,"avito_accounts",id);
