@@ -1266,4 +1266,79 @@ main.shell>.nav button kbd,.nav-footer kbd{font-family:inherit;border:1px solid 
  main.shell>.nav button kbd{transition:none}
 }
 </style>
+
+<style id="legendiz-analytics-light-v2">
+#deptBox>.panel{padding:12px}
+#deptBox .analytics-dept-toggle,#aiAnalyticsBox .analytics-ai-toggle{border:1px solid var(--line);border-radius:11px;background:var(--card);overflow:hidden}
+#deptBox .analytics-dept-toggle>summary,#aiAnalyticsBox .analytics-ai-toggle>summary{display:flex;align-items:center;gap:10px;padding:13px 15px;cursor:pointer;list-style:none;font-size:14px;font-weight:800}
+#deptBox .analytics-dept-toggle>summary::-webkit-details-marker,#aiAnalyticsBox .analytics-ai-toggle>summary::-webkit-details-marker{display:none}
+#deptBox .analytics-dept-toggle>summary:before,#aiAnalyticsBox .analytics-ai-toggle>summary:before{content:"＋";display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:7px;background:rgba(165,109,73,.14);color:var(--accent)}
+#deptBox .analytics-dept-toggle[open]>summary:before,#aiAnalyticsBox .analytics-ai-toggle[open]>summary:before{content:"−"}
+#deptBox .analytics-dept-hint,#aiAnalyticsBox .analytics-ai-hint{margin-left:auto;color:var(--muted);font-size:11px;font-weight:500}
+#deptBox .analytics-dept-body,#aiAnalyticsBox .analytics-ai-body{padding:0 14px 14px}
+#deptBox .analytics-dept-body>h3{margin:17px 0 8px;font-size:13px}
+#deptBox .analytics-dept-body table{font-size:11px}
+#deptBox .analytics-dept-body th,#deptBox .analytics-dept-body td{padding:7px 8px;white-space:nowrap}
+#deptBox .analytics-dept-body .toolbar{margin:8px 0 12px}
+#aiAnalyticsBox{padding:0;overflow:hidden}
+#aiAnalyticsBox .analytics-ai-body .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:0}
+#aiAnalyticsBox .analytics-ai-body .toolbar>div{display:none}
+#aiAnalyticsBox .analytics-ai-body .subtle{font-size:11px;margin:0 0 10px}
+#aiAnalyticsBox .analytics-ai-body #aiAnalyticsOutput{margin:0}
+#reportContent .reports-overview-main{margin:0 0 10px}
+#reportContent .reports-stage-toggle{margin:8px 0 4px;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+#reportContent .reports-stage-toggle>summary{padding:10px 12px;cursor:pointer;list-style:none;color:var(--muted);font-size:12px;font-weight:700}
+#reportContent .reports-stage-toggle>summary::-webkit-details-marker{display:none}
+#reportContent .reports-stage-toggle .reportgrid{padding:0 10px 10px;gap:7px}
+#reportContent .reports-section>summary{min-height:44px}
+#reportContent .reports-section>summary .reports-section-hint{max-width:48%;text-align:right}
+@media(max-width:650px){
+ #deptBox .analytics-dept-body{padding:0 8px 10px}
+ #deptBox .analytics-dept-body th,#deptBox .analytics-dept-body td{padding:6px}
+ #deptBox .analytics-dept-hint,#aiAnalyticsBox .analytics-ai-hint{font-size:10px}
+ #reportContent .reports-section>summary .reports-section-hint{max-width:42%}
+}
+</style>
+<script id="legendiz-analytics-light-v2-js">
+(function(){
+ const $=id=>document.getElementById(id);
+ function compactDepartment(){
+   const root=$('deptBox'),panel=root?.querySelector(':scope>.panel');
+   if(!panel||panel.dataset.analyticsCompact==='1')return;
+   const body=document.createElement('div');body.className='analytics-dept-body';
+   while(panel.firstChild)body.appendChild(panel.firstChild);
+   const details=document.createElement('details');details.className='analytics-dept-toggle';
+   const summary=document.createElement('summary');summary.textContent='Аналитика отделов';
+   const hint=document.createElement('span');hint.className='analytics-dept-hint';hint.textContent='Менеджеры · агенты · компания · динамика';
+   summary.appendChild(hint);details.append(summary,body);panel.appendChild(details);panel.dataset.analyticsCompact='1';
+ }
+ function compactAi(){
+   const panel=$('aiAnalyticsBox');if(!panel||panel.dataset.analyticsCompact==='1')return;
+   const body=document.createElement('div');body.className='analytics-ai-body';
+   while(panel.firstChild)body.appendChild(panel.firstChild);
+   const details=document.createElement('details');details.className='analytics-ai-toggle';
+   const summary=document.createElement('summary');summary.textContent='ИИ-аналитик руководителя';
+   const hint=document.createElement('span');hint.className='analytics-ai-hint';hint.textContent='Выводы и рекомендации';
+   summary.appendChild(hint);details.append(summary,body);panel.appendChild(details);panel.dataset.analyticsCompact='1';
+ }
+ function compactStageBreakdown(){
+   const root=$('reportContent');if(!root||root.dataset.stageCompact==='1')return;
+   const overview=[...root.querySelectorAll('.reports-section')].find(x=>x.querySelector('.reports-section-body h2')?.textContent.toLowerCase().includes('текущие статусы'));
+   const body=overview?.querySelector('.reports-section-body');if(!body)return;
+   const heading=[...body.children].find(x=>x.tagName==='H2'&&x.textContent.toLowerCase().includes('текущие статусы'));
+   const grids=[...body.children].filter(x=>x.classList?.contains('reportgrid'));
+   if(!heading||grids.length<2)return;
+   const stageGrid=grids[0],mainGrid=grids[1],toggle=document.createElement('details');
+   toggle.className='reports-stage-toggle';
+   const summary=document.createElement('summary');summary.textContent='Распределение по этапам · раскрыть';
+   toggle.append(summary,stageGrid);heading.remove();mainGrid.classList.add('reports-overview-main');mainGrid.after(toggle);
+   root.dataset.stageCompact='1';
+ }
+ function init(){compactDepartment();compactAi();compactStageBreakdown()}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+ const observer=new MutationObserver(()=>init());
+ ['deptBox','aiAnalyticsBox','reportContent'].forEach(id=>{const el=$(id);if(el)observer.observe(el,{childList:true,subtree:id==='reportContent'})});
+})();
+</script>
+
 </body></html>
