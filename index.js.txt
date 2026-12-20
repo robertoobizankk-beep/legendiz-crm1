@@ -27,7 +27,7 @@ const COLLECTIONS = [
   "leads", "team", "profiles", "activities", "lead_stage_history",
   "lead_change_history", "cfg", "auth_users", "sessions", "auth_attempts", "plans", "contests",
   "avito_accounts", "avito_calls", "avito_call_events", "avito_view_state",
-  "audit_log"
+  "audit_log", "automation_runs"
 ];
 const PUBLIC_COLLECTIONS = [
   "leads", "team", "profiles", "activities", "lead_stage_history",
@@ -1034,6 +1034,64 @@ async function deleteDocument(sql, profile, user, input) {
   return { ok: true, archived: true };
 }
 
+async function automationScanOp(sql, profile, systemRun = false) {
+  const [allLeads, profiles, history] = await Promise.all([
+    getCollection(sql, "leads"), getCollection(sql, "profiles"), getCollection(sql, "lead_stage_history")
+  ]);
+  const activeProfiles = new Map(profiles.filter(p => p.is_active !== false).map(p => [p.id, p]));
+  const limits = { "Заявка": 2, "Звонок": 4, "Встреча": 7, "Консультация": 2 };
+  const canonical = stage => ({ "Назначение Встречи": "Встреча", "Договор подряда": "Договор" }[stage] || stage || "Заявка");
+  const today = new Date().toISOString().slice(0, 10);
+  const items = [];
+  const visible = allLeads.filter(lead => lead.is_archived !== true && (systemRun || canReadLead(profile, lead)));
+  for (const lead of visible) {
+    const stage = canonical(lead.stage);
+    if (["Отказ", "Расторгнут", "Договор", "Сделка"].includes(stage)) continue;
+    const owner = activeProfiles.get(lead.owner_id);
+    const base = { lead_id: lead.id, name: lead.name || "Без имени", stage, owner_name: owner?.full_name || owner?.email || "Не назначен" };
+    if (!lead.owner_id || !owner) items.push({ ...base, kind: "owner_missing", priority: "high", title: "Нет активного ответственного", recommendation: "Назначить ответственного сотрудника." });
+    if (lead.next_contact && lead.next_contact < today) {
+      items.push({ ...base, kind: "contact_overdue", priority: "high", title: "Просрочено следующее касание", due: lead.next_contact, recommendation: "Связаться с клиентом или перенести дату следующего контакта." });
+    } else if (lead.next_contact === today) {
+      items.push({ ...base, kind: "contact_today", priority: "medium", title: "Контакт запланирован на сегодня", due: lead.next_contact, recommendation: "Выполнить запланированное касание и зафиксировать результат." });
+    }
+    const limit = limits[stage];
+    if (limit && !lead.next_contact) {
+      const entries = history.filter(row => row.lead_id === lead.id && canonical(row.stage_to) === stage && row.created_at)
+        .map(row => Date.parse(row.created_at)).filter(Number.isFinite);
+      const created = Date.parse(lead.created_at || "");
+      const entered = entries.length ? Math.max(...entries) : (Number.isFinite(created) ? created : Date.now());
+      const days = Math.max(0, Math.floor((Date.now() - entered) / 86400000));
+      if (days > limit) items.push({ ...base, kind: "stage_idle", priority: "medium", days, title: "Клиент задержался на этапе", recommendation: "Проверить причину паузы и назначить следующий контакт." });
+    }
+  }
+  const rank = { high: 0, medium: 1, low: 2 };
+  items.sort((a,b) => rank[a.priority] - rank[b.priority] || (b.days || 0) - (a.days || 0));
+  const result = {
+    generated_at: new Date().toISOString(),
+    scope: systemRun || isLeader(profile) ? "all" : "my_accessible_leads",
+    counts: {
+      total: items.length,
+      high: items.filter(x => x.priority === "high").length,
+      medium: items.filter(x => x.priority === "medium").length,
+      overdue: items.filter(x => x.kind === "contact_overdue").length,
+      no_owner: items.filter(x => x.kind === "owner_missing").length,
+      idle: items.filter(x => x.kind === "stage_idle").length
+    },
+    items: items.slice(0, 300)
+  };
+  if (systemRun || profile) {
+    const runId = randomUUID();
+    await putDoc(sql, "automation_runs", runId, {
+      id: runId, created_at: result.generated_at,
+      created_by: systemRun ? "system" : profile.id,
+      scope: result.scope, counts: result.counts, items: result.items
+    });
+    result.run_id = runId;
+  }
+  return result;
+}
+
 async function aiAssistOp(sql, profile, input) {
   const apiKey = String(process.env.AI_API_KEY || "").trim();
   if (!apiKey) throw httpError("ИИ пока не подключён: в настройках Cloud Function нужно задать AI_API_KEY, AI_MODEL и при необходимости AI_API_URL.", 503);
@@ -1177,6 +1235,7 @@ export async function handler(event) {
 
     if (input.op === "all") return response(200, await getAllForUser(sql, profile), event);
     if (input.op === "archived_leads") return response(200, await archivedLeadsOp(sql, profile), event);
+    if (input.op === "automation_scan") return response(200, await automationScanOp(sql, profile), event);
     if (input.op === "ai_assist") return response(200, await aiAssistOp(sql, profile, input), event);
     if (input.op === "restore_lead") return response(200, await restoreLeadOp(sql, profile, user, input), event);
 
