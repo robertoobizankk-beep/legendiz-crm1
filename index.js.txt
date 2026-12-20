@@ -926,6 +926,7 @@ async function setDocument(sql, profile, user, input) {
 
   if (col === "leads") {
     const old = await getDoc(sql, col, id);
+    if (old?.is_archived === true) throw httpError("Карточка находится в архиве. Сначала восстановите её.", 403);
     // Идентификатор попадает в HTML-обработчики, поэтому новые id строго проверяются.
     if (!old && !/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw httpError("Недопустимый идентификатор.");
     const handoffComment = data.handoff_comment;
