@@ -1094,6 +1094,7 @@ main.shell>section{grid-column:2;min-width:0}
  const groupFor=(node,current)=>{
    if(node.nodeType!==1)return current;
    const tag=node.tagName,txt=(node.textContent||'').trim().toLowerCase();
+   if(tag==='DIV'&&(txt.includes('отмены броней')||txt.includes('нет отмен броней')||(txt.includes('отказы')&&txt.includes('расторжения'))))return 'issues';
    if(tag==='H2'||tag==='H3'){
      if(txt.includes('оживление отказников'))return 'revival';
      if(txt.includes('отмены броней')||txt.startsWith('отказы')||txt.startsWith('расторжения'))return 'issues';
