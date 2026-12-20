@@ -1114,6 +1114,49 @@ async function automationScanOp(sql, profile, systemRun = false) {
   return result;
 }
 
+
+async function aiDailyPlanOp(sql, profile) {
+  const apiKey = String(process.env.AI_API_KEY || "").trim();
+  const folderId = String(process.env.AI_FOLDER_ID || "").trim();
+  if (!apiKey || !folderId) throw httpError("ИИ пока не подключён: задайте AI_API_KEY и AI_FOLDER_ID в настройках Cloud Function.", 503);
+  const scan = await automationScanOp(sql, profile, false);
+  if (!scan.items.length) return { ok: true, summary: "Сейчас нет просроченных контактов, зависших заявок или других сигналов, требующих внимания.", priorities: [], generated_at: scan.generated_at };
+  const candidates = scan.items.slice(0, 60).map(item => ({ lead_id:item.lead_id, stage:item.stage, owner:item.owner_name, signal:item.kind, priority:item.priority, days_idle:item.days||0, due:item.due||null, issue:item.title }));
+  const endpoint = String(process.env.AI_API_URL || "https://ai.api.cloud.yandex.net/v1/chat/completions").trim();
+  let parsedUrl;
+  try { parsedUrl = new URL(endpoint); } catch { throw httpError("Некорректный AI_API_URL.", 503); }
+  if (parsedUrl.protocol !== "https:") throw httpError("AI_API_URL должен использовать HTTPS.", 503);
+  const modelName = String(process.env.AI_MODEL || "yandexgpt-5.1").trim().slice(0,100);
+  const model = modelName.startsWith("gpt://") ? modelName : `gpt://${folderId}/${modelName}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    const result = await fetch(endpoint, {
+      method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Api-Key "+apiKey,"OpenAI-Project":folderId},
+      body:JSON.stringify({model,temperature:0.1,messages:[
+        {role:"system",content:"Ты операционный помощник LEGENDIZ. Составь план обработки заявок на сегодня: сначала просроченные контакты и высокий приоритет, затем клиенты с долгим простоем. Не выдумывай обстоятельства и не меняй ID. Верни только JSON-объект с полями summary (краткий вывод) и priorities (массив до 10 элементов). Каждый элемент должен содержать точный lead_id из входных данных, urgency со значением срочно, сегодня или планово, и reason с конкретным следующим действием. Не добавляй ID, которых нет во входных данных."},
+        {role:"user",content:"Сигналы CRM без данных контактов: "+JSON.stringify(candidates)}
+      ]}),
+      signal:controller.signal
+    });
+    if(!result.ok)throw httpError("ИИ-провайдер вернул ошибку ("+result.status+"). Проверьте настройки API и баланс.",502);
+    const data=await result.json(),answer=data?.choices?.[0]?.message?.content;
+    if(typeof answer!=="string"||!answer.trim())throw httpError("ИИ-провайдер вернул пустой ответ.",502);
+    let parsed;try{parsed=JSON.parse(answer.trim())}catch{throw httpError("ИИ вернул ответ в неподдерживаемом формате. Повторите запуск.",502)}
+    const allowed=new Map(scan.items.map(item=>[String(item.lead_id),item]));
+    const priorities=(Array.isArray(parsed.priorities)?parsed.priorities:[]).slice(0,10).filter(item=>item&&allowed.has(String(item.lead_id))).map(item=>{
+      const source=allowed.get(String(item.lead_id)),urgency=String(item.urgency||"").toLowerCase();
+      return {lead_id:source.lead_id,urgency:["срочно","сегодня","планово"].includes(urgency)?urgency:(source.priority==="high"?"срочно":"сегодня"),reason:String(item.reason||source.recommendation||"").slice(0,700),title:source.title,stage:source.stage,owner_name:source.owner_name};
+    });
+    return {ok:true,summary:String(parsed.summary||"Приоритеты сформированы по сигналам CRM.").slice(0,1200),priorities,generated_at:scan.generated_at,candidate_count:scan.items.length};
+  } catch(error) {
+    if(error?.statusCode)throw error;
+    if(error?.name==="AbortError")throw httpError("ИИ не ответил за 25 секунд. Попробуйте ещё раз.",504);
+    throw httpError("Не удалось связаться с ИИ-провайдером. Проверьте настройки Cloud Function.",502);
+  } finally {clearTimeout(timeout)}
+}
+
 async function aiAssistOp(sql, profile, input) {
   const apiKey = String(process.env.AI_API_KEY || "").trim();
   const folderId = String(process.env.AI_FOLDER_ID || "").trim();
@@ -1190,9 +1233,10 @@ async function aiAnalyticsOp(sql, profile, input) {
   const cleanDept = dept => ({
     total: dept.total, previous: dept.previous,
     plans: dept.plans,
-    team: dept.people.map(p => ({ plan: p.plan, contracts: p.contracts, bookings: p.bookings, leads: p.leads, calls: p.calls, meetings: p.meetings, consultations: p.consultations, terminated: p.terminated, processed: p.processed }))
+    team: dept.people.map(p => ({ name: p.name, plan: p.plan, contracts: p.contracts, bookings: p.bookings, leads: p.leads, calls: p.calls, meetings: p.meetings, consultations: p.consultations, terminated: p.terminated, processed: p.processed }))
   });
-  const context = { period: { from, to }, managers: cleanDept(raw.managers), agents: cleanDept(raw.agents), total: raw.all.total, trend: raw.trend };
+  const attention = await automationScanOp(sql, profile, false);
+  const context = { period: { from, to }, managers: cleanDept(raw.managers), agents: cleanDept(raw.agents), total: raw.all.total, trend: raw.trend, attention: attention.counts };
   const endpoint = String(process.env.AI_API_URL || "https://ai.api.cloud.yandex.net/v1/chat/completions").trim();
   let parsedUrl;
   try { parsedUrl = new URL(endpoint); } catch { throw httpError("Некорректный AI_API_URL.", 503); }
@@ -1208,7 +1252,7 @@ async function aiAnalyticsOp(sql, profile, input) {
       body: JSON.stringify({
         model, temperature: 0.25,
         messages: [
-          { role: "system", content: "Ты аналитик отдела продаж строительной компании LEGENDIZ. Анализируй только предоставленные агрегированные данные. Не придумывай причины, цифры и прогнозы. Отделяй факты от гипотез. Дай краткое резюме, сильные стороны, риски, сравнение отделов и 3 приоритетных действия руководителя. Отвечай по-русски." },
+          { role: "system", content: "Ты аналитик отдела продаж строительной компании LEGENDIZ. Анализируй только предоставленные агрегированные данные. Не придумывай причины, цифры и прогнозы. Отделяй факты от гипотез. Сравни отделы и каждого сотрудника по имени, укажи сильные стороны и зоны роста только там, где это подтверждают цифры. Учитывай сигналы просрочек и простоев. В конце дай 3 конкретных действия руководителя на сегодня. Отвечай по-русски." },
           { role: "user", content: "Период и показатели CRM:\n" + JSON.stringify(context) }
         ]
       }),
@@ -1322,6 +1366,7 @@ export async function handler(event) {
     if (input.op === "all") return response(200, await getAllForUser(sql, profile), event);
     if (input.op === "archived_leads") return response(200, await archivedLeadsOp(sql, profile), event);
     if (input.op === "automation_scan") return response(200, await automationScanOp(sql, profile), event);
+    if (input.op === "ai_daily_plan") return response(200, await aiDailyPlanOp(sql, profile), event);
     if (input.op === "ai_assist") return response(200, await aiAssistOp(sql, profile, input), event);
     if (input.op === "ai_analytics") return response(200, await aiAnalyticsOp(sql, profile, input), event);
     if (input.op === "restore_lead") return response(200, await restoreLeadOp(sql, profile, user, input), event);
