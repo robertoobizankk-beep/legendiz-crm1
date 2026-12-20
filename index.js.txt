@@ -51,15 +51,15 @@ function response(statusCode, payload, event) {
   const requestOrigin = getHeader(event, "origin").trim();
   // CRM_ALLOWED_ORIGINS accepts comma-separated origins or full page URLs.
   // The browser Origin header never contains a path.
-  const allowed = String(process.env.CRM_ALLOWED_ORIGINS || "*")
-    .split(",").map(value => value.trim()).filter(Boolean)
+  const configuredOrigins = String(process.env.CRM_ALLOWED_ORIGINS || "")
+    .split(",").map(value => value.trim()).filter(value => value && value !== "*")
     .map(value => {
-      if (value === "*") return value;
       try { return new URL(value).origin; }
       catch { return value.replace(/\/+$/, ""); }
     });
-  const allowOrigin = allowed.includes("*") ? "*"
-    : (requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null);
+  // Default production origin only; wildcard CORS is intentionally disabled.
+  const allowed = configuredOrigins.length ? configuredOrigins : ["https://storage.yandexcloud.net"];
+  const allowOrigin = requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null;
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -858,7 +858,7 @@ async function analyticsOp(sql, profile, input) {
 
 async function journalOp(sql, profile) {
   if (!isLeader(profile)) throw httpError("История действий доступна только руководителю и БОССУ.", 403);
-  const [stages, changes, plans, contests, profiles] = await Promise.all(["lead_stage_history", "lead_change_history", "plans", "contests", "profiles"].map(c => getCollection(sql, c)));
+  const [stages, changes, plans, contests, profiles, audit] = await Promise.all(["lead_stage_history", "lead_change_history", "plans", "contests", "profiles", "audit_log"].map(c => getCollection(sql, c)));
   const name = id => profiles.find(p => p.id === id)?.full_name || "";
   const row = (type, at, by, action, object, before = "", after = "") => ({ type, at: at || "", who: name(by), action, object: object || "", before, after });
   const labels = { leads: "Заявки", calls: "Звонки", consultations: "Консультации", meetings: "Встречи", bookings: "Брони", contracts: "Договоры", contracts_cash: "Договоры за наличные", contracts_house: "Договоры: готовый дом", contracts_new: "Договоры: новостройка", contracts_secondary: "Договоры: вторичка" };
@@ -867,6 +867,7 @@ async function journalOp(sql, profile) {
   const rows = [
     ...stages.map(h => row("Этапы", h.created_at, h.created_by, "Смена этапа", h.lead_name, h.stage_from, h.stage_to)),
     ...changes.map(h => row("Лиды и встречи", h.changed_at || h.created_at, h.changed_by || h.created_by, h.field_label || h.field_name, h.lead_name, h.old_value, h.new_value)),
+    ...audit.map(h => row("Архив клиентов", h.occurred_at, h.actor_id, h.action === "archive" ? "Архивирование" : "Восстановление", h.entity_name, "", h.details || "")),
     ...contests.flatMap(c => (c.history || []).map(h => row("Конкурсы", h.at, h.by, "Конкурс", c.title, "", h.note))),
     ...plans.flatMap(p => {
       const object = p.title + (p.user_id ? " · " + name(p.user_id) : "");
@@ -1048,6 +1049,9 @@ async function restoreLeadOp(sql, profile, user, input) {
   if (!id) throw httpError("Не указан идентификатор лида.");
   const lead = await getDoc(sql, "leads", id);
   if (!lead || lead.is_archived !== true) throw httpError("Архивная карточка не найдена.", 404);
+  const phoneDigits = value => String(value || "").replace(/\\D/g, "");
+  const duplicate = phoneDigits(lead.phone) && (await getCollection(sql, "leads")).some(item => item.id !== id && item.is_archived !== true && phoneDigits(item.phone) === phoneDigits(lead.phone));
+  if (duplicate) throw httpError("Нельзя восстановить карточку: активный клиент с таким номером уже существует.", 409);
   const now = new Date().toISOString();
   const restored = { ...lead, is_archived: false, restored_at: now, restored_by: user.id, updated_at: now };
   delete restored.archived_at;
