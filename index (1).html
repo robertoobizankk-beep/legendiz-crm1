@@ -1119,7 +1119,7 @@ main.shell>section{grid-column:2;min-width:0}
  }
  const original=window.renderReports;
  if(typeof original==='function'&&!original.__compactWrapped){
-   const wrapped=function(){const result=original.apply(this,arguments);compactReports();return result};
+   const wrapped=function(){const r=root();if(r)r.dataset.compactReady='0';const result=original.apply(this,arguments);compactReports();return result};
    wrapped.__compactWrapped=true;window.renderReports=wrapped;
  }
  function compactToolbar(){
