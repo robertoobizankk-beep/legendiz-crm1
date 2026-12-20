@@ -1089,6 +1089,9 @@ async function automationScanOp(sql, profile, systemRun = false) {
       created_by: systemRun ? "system" : profile.id,
       scope: result.scope, counts: result.counts, items: result.items
     });
+    const oldRuns = (await getCollection(sql, "automation_runs"))
+      .sort((a,b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    for (const old of oldRuns.slice(100)) await deleteDoc(sql, "automation_runs", old.id);
     result.run_id = runId;
   }
   return result;
